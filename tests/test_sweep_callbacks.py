@@ -106,7 +106,7 @@ def _standard_sweep_patches():
 
 
 # ---------------------------------------------------------------------------
-# On-axis index at non-zero angle_min
+# On-axis normalisation
 # ---------------------------------------------------------------------------
 
 class TestOnAxisIndex:
@@ -164,37 +164,6 @@ class TestOnAxisIndex:
                 [20.0 * np.log10(2.0), 0.0, -20.0 * np.log10(2.0)],
             ],
         )
-
-    def test_on_axis_at_nonzero_angle_min(self):
-        angles = np.array([-90.0, -45.0, 0.0, 45.0, 90.0])
-        on_axis_idx = int(np.argmin(np.abs(angles)))
-        assert on_axis_idx == 2
-
-    def test_on_axis_offset_from_zero(self):
-        angles = np.linspace(5.0, 180.0, 36)
-        on_axis_idx = int(np.argmin(np.abs(angles)))
-        assert on_axis_idx == 0
-
-    def test_on_axis_negative_start(self):
-        angles = np.linspace(-180.0, 180.0, 73)
-        on_axis_idx = int(np.argmin(np.abs(angles)))
-        assert angles[on_axis_idx] == 0.0
-
-    def test_spl_normalisation_uses_on_axis_idx(self):
-        from hornlab_bempp_bem._constants import REFERENCE_PRESSURE
-
-        angles = np.linspace(-90.0, 90.0, 37)
-        on_axis_idx = int(np.argmin(np.abs(angles)))
-        assert on_axis_idx == 18
-
-        amplitudes = np.linspace(0.5, 1.0, 37)
-        amplitudes[on_axis_idx] = 2.0
-        spl_raw = 20.0 * np.log10(amplitudes / REFERENCE_PRESSURE)
-        spl_norm = spl_raw - spl_raw[on_axis_idx]
-
-        assert spl_norm[on_axis_idx] == 0.0
-        assert np.all(spl_norm[:on_axis_idx] < 0.0)
-        assert np.all(spl_norm[on_axis_idx + 1:] < 0.0)
 
 
 # ---------------------------------------------------------------------------

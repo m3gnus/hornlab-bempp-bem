@@ -6,8 +6,14 @@ inner-iteration budget straight through let a non-converging frequency run
 """
 from __future__ import annotations
 
-import pytest
+from types import SimpleNamespace
 
+import numpy as np
+import pytest
+import scipy.sparse
+
+from hornlab_bempp_bem import symmetry
+from hornlab_bempp_bem.config import LinearSolver, SolveConfig
 from hornlab_bempp_bem.symmetry import _gmres_outer_cycles
 
 
@@ -23,37 +29,50 @@ from hornlab_bempp_bem.symmetry import _gmres_outer_cycles
         (1, 100, 1),
         (0, 100, 1),          # never ask scipy for zero cycles
         (20, 10, 2),
+        (7919, 97, 82),       # neither divides the other
     ],
 )
 def test_inner_budget_becomes_outer_cycles(max_iter, restart, expected_cycles):
     assert _gmres_outer_cycles(max_iter, restart) == expected_cycles
 
 
-@pytest.mark.parametrize(
-    ("max_iter", "restart"),
-    [(5000, 100), (5000, 50), (200, 100), (150, 100), (20, 10), (7919, 97)],
-)
-def test_the_budget_is_never_truncated(max_iter, restart):
-    """A configured budget must always be reachable."""
-    cap = _gmres_outer_cycles(max_iter, restart) * restart
+@pytest.mark.parametrize(("budget", "expected_cycles"), [(None, 50), (150, 2)])
+def test_the_solve_hands_scipy_cycles_not_iterations(monkeypatch, budget, expected_cycles):
+    """The converted budget has to reach the call, not only the helper."""
+    helmholtz = pytest.importorskip("bempp_cl.api.operators.boundary.helmholtz")
+    size = 3
 
-    assert cap >= max_iter
+    class Stop(Exception):
+        pass
 
+    seen = {}
 
-@pytest.mark.parametrize(
-    ("max_iter", "restart"),
-    [(5000, 100), (5000, 50), (200, 100), (150, 100), (20, 10), (7919, 97)],
-)
-def test_the_overshoot_is_bounded_by_one_cycle(max_iter, restart):
-    """Rounding up costs at most restart-1 extra iterations, never a multiple."""
-    cap = _gmres_outer_cycles(max_iter, restart) * restart
+    def record(matrix, rhs, **kwargs):
+        seen.update(kwargs)
+        raise Stop
 
-    assert cap - max_iter < restart
+    monkeypatch.setattr("scipy.sparse.linalg.gmres", record)
+    for name in ("double_layer", "single_layer"):
+        monkeypatch.setattr(helmholtz, name, lambda *args, **kwargs: None)
+    neumann = SimpleNamespace(coefficients=np.ones(size), space=None)
+    monkeypatch.setattr(
+        symmetry, "_restricted_full_neumann", lambda *args, **kwargs: neumann
+    )
+    monkeypatch.setattr(symmetry, "dense_matrix", lambda operator: np.eye(size))
+    monkeypatch.setattr(symmetry, "reduce_trial_matrix", lambda matrix, context: matrix)
+    monkeypatch.setattr(symmetry, "reduce_test_vector", lambda vector, context: vector)
+    context = SimpleNamespace(
+        full_p1=None,
+        test_p1=None,
+        reduced_mass_matrix=scipy.sparse.eye(size),
+        reduced_element_count=size,
+    )
+    overrides = {} if budget is None else {"gmres_max_iter": budget}
+    config = SolveConfig(solver=LinearSolver.GMRES, **overrides)
 
+    with pytest.raises(Stop):
+        symmetry.assemble_and_solve_symmetry(context, neumann, 1.0, config, {})
 
-def test_the_pre_fix_blowup_is_gone():
-    """maxiter=gmres_max_iter allowed restart * max_iter = 500,000."""
-    cap = _gmres_outer_cycles(5000, 100) * 100
-
-    assert cap == 5000
-    assert cap < 5000 * 100
+    assert (seen["restart"], seen["maxiter"]) == (100, expected_cycles)
+    # Also what makes the callback count inner iterations.
+    assert seen["callback_type"] == "pr_norm"

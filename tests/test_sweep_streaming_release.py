@@ -25,7 +25,8 @@ class _Trace:
 class SweepHarness:
     """Run the real sweep/evaluation loop with small deterministic fake traces."""
 
-    def __init__(self, *, expanded=False, dofs=64):
+    def __init__(self, *, expanded=False, dofs=64, angles=(-90.0, 0.0, 90.0)):
+        self.angles = np.array(angles)
         self.expanded = expanded
         self.dofs = dofs
         self.trace_refs = []
@@ -131,7 +132,7 @@ class SweepHarness:
                     },
                     build_observation_points=lambda *args: (
                         np.zeros((2, 3, 3)),
-                        np.array([-90.0, 0.0, 90.0]),
+                        self.angles,
                     ),
                     build_sphere_grid_points=lambda *args: (
                         np.zeros((12, 3)),
@@ -168,7 +169,7 @@ class SweepHarness:
                     mesh.physical_tags,
                     frequencies,
                     np.zeros((2, 3, 3)),
-                    np.array([-90.0, 0.0, 90.0]),
+                    self.angles,
                     config,
                     sphere_points=np.zeros((12, 3)),
                     source_axis=frame.axis,
@@ -216,32 +217,23 @@ def assert_identical_results(actual, expected):
 @pytest.mark.parametrize("expanded", [False, True])
 @pytest.mark.parametrize("retain", [False, True])
 @pytest.mark.parametrize("stop_after", [None, 2])
-def test_streaming_releases_grid_functions_between_frequencies(
-    expanded, retain, stop_after
-):
-    harness = SweepHarness(expanded=expanded)
-    result = harness.run(retain=retain, stop_after=stop_after)
-    per_frequency = 4 if expanded else 2
-    solved = stop_after or 4
-    assert harness.live_at_callback == [per_frequency] * solved
-    assert harness.live_before_solve == [0] * solved
-    assert all(ref() is None for ref in harness.trace_refs)
-    if not retain:
-        assert all(ref() is None for ref in harness.array_refs)
-        assert result.surface_pressure_complex is None
-        assert result.surface_neumann_complex is None
-
-
-@pytest.mark.parametrize("expanded", [False, True])
-@pytest.mark.parametrize("retain", [False, True])
-@pytest.mark.parametrize("stop_after", [None, 2])
-def test_streamed_results_are_byte_identical_to_deferred(expanded, retain, stop_after):
+def test_streaming_releases_traces_and_matches_deferred(expanded, retain, stop_after):
     streamed, deferred = (
         SweepHarness(expanded=expanded),
         SweepHarness(expanded=expanded),
     )
     frequencies = np.array([100.0, 300.0, 200.0, 400.0])
     result = streamed.run(retain=retain, stop_after=stop_after, frequencies=frequencies)
+    per_frequency = 4 if expanded else 2
+    solved = stop_after or 4
+    assert streamed.live_at_callback == [per_frequency] * solved
+    assert streamed.live_before_solve == [0] * solved
+    assert all(ref() is None for ref in streamed.trace_refs)
+    if not retain:
+        assert all(ref() is None for ref in streamed.array_refs)
+        assert result.surface_pressure_complex is None
+        assert result.surface_neumann_complex is None
+
     reference = deferred.run(
         stream=False,
         retain=retain,
@@ -259,6 +251,20 @@ def test_streamed_results_are_byte_identical_to_deferred(expanded, retain, stop_
             entry["observation_sphere_pressure_complex"].tobytes()
             == result.sphere_pressure_complex[i].tobytes()
         )
+
+
+@pytest.mark.parametrize("angles", [(-90.0, 0.0, 90.0), (-100.0, -5.0, 40.0)])
+@pytest.mark.parametrize("path", ["streamed", "deferred", "worker"])
+def test_levels_are_relative_to_the_angle_nearest_zero(path, angles):
+    """The harness pressure grows as 1, 2, 3 along the first plane."""
+    harness = SweepHarness(angles=angles)
+    result = harness.run(stream=path == "streamed", worker=path == "worker")
+    levels = result[1] if path == "worker" else result.spl_db
+    expected = 20.0 * np.log10(np.array([1.0, 2.0, 3.0]) / 2.0)
+    np.testing.assert_allclose(levels[:, 0], np.tile(expected, (4, 1)), atol=1e-9)
+    if path == "streamed":
+        for _, _, entry in harness.callback_rows:
+            np.testing.assert_allclose(entry["observation_spl_db"][0], expected, atol=1e-9)
 
 
 def test_callback_diagnostic_mutations_do_not_change_final_log():
