@@ -170,7 +170,9 @@ def test_config_rejects_a_channel_set_that_does_not_partition():
             velocity_sources={2: 1.0, 3: 1.0},
             channels=[Channel("a", [2])],
         )
+    # No channels, by default or as an empty list, is the plain drive.
     assert SolveConfig().channels == []
+    assert SolveConfig(channels=[]) == SolveConfig()
 
 
 def test_resolved_drive_multiplies_the_tags_own_weight():
@@ -409,15 +411,27 @@ def _run(mesh, config, frequencies=_SOLVE_FREQUENCIES):
     return run_sweep_serial(mesh, frequencies, _frame(), config)
 
 
-@pytest.mark.slow
-def test_no_channels_is_bit_identical_to_the_plain_drive():
+@pytest.fixture(scope="module")
+def crossed_solution():
+    """The crossed channels solved together; shared, so read-only."""
     _require_bempp_cpu()
+    result = _run(_two_way_sphere(), _config(channels=_crossed_channels()))
+    result.pressure_complex.flags.writeable = False
+    result.impedance.flags.writeable = False
+    return result
 
-    mesh = _two_way_sphere()
-    without = _run(mesh, _config())
-    empty = _run(mesh, _config(channels=[]))
-    assert np.array_equal(without.pressure_complex, empty.pressure_complex)
-    assert np.array_equal(without.impedance, empty.impedance)
+
+@pytest.fixture(scope="module")
+def crossed_basis():
+    """The same channels solved one by one at unit drive; shared, read-only."""
+    _require_bempp_cpu()
+    import hornlab_bempp_bem as package
+
+    basis = package.solve_channel_basis(
+        _two_way_sphere(), _config(channels=_crossed_channels()), _SOLVE_FREQUENCIES,
+    )
+    basis.pressure_complex.flags.writeable = False
+    return basis
 
 
 @pytest.mark.slow
@@ -453,18 +467,18 @@ def test_padded_source_impedance_uses_driven_tag_and_zero_fallback():
 
 
 @pytest.mark.slow
-def test_one_solve_with_channels_equals_the_sum_of_per_channel_solves():
+def test_one_solve_with_channels_equals_the_sum_of_per_channel_solves(
+    crossed_solution,
+):
     """The linearity the whole feature rests on, through the real assembler.
 
     Each reference solve prescribes the exact complex weight the channel
     resolves to and uses no channel machinery at all, so this catches a wrong
     weight, a dropped tag, or a real-valued truncation of the coefficient.
     """
-    _require_bempp_cpu()
-
     mesh = _two_way_sphere()
     channels = _crossed_channels()
-    combined = _run(mesh, _config(channels=channels))
+    combined = crossed_solution
 
     total = np.zeros_like(combined.pressure_complex)
     total_impedance = np.zeros_like(combined.impedance)
@@ -528,18 +542,11 @@ def test_one_solve_with_channels_equals_the_sum_of_per_channel_solves():
 
 
 @pytest.mark.slow
-def test_channel_basis_resynthesizes_the_combined_solve_and_retunes_for_free():
-    _require_bempp_cpu()
-
-    import hornlab_bempp_bem as package
-
-    mesh = _two_way_sphere()
-    channels = _crossed_channels()
-    combined = _run(mesh, _config(channels=channels))
-
-    basis = package.solve_channel_basis(
-        mesh, _config(channels=channels), _SOLVE_FREQUENCIES,
-    )
+def test_channel_basis_resynthesizes_the_combined_solve_and_retunes_for_free(
+    crossed_solution, crossed_basis,
+):
+    combined = crossed_solution
+    basis = crossed_basis
     assert basis.channel_names == ("lf", "hf")
     assert basis.pressure_complex.shape == (2,) + combined.pressure_complex.shape
 
@@ -571,7 +578,7 @@ def test_channel_basis_resynthesizes_the_combined_solve_and_retunes_for_free():
             highpass=Crossover("highpass", 900.0, "butterworth", 2),
         ),
     ]
-    fresh = _run(mesh, _config(channels=retuned))
+    fresh = _run(_two_way_sphere(), _config(channels=retuned))
     resynthesized = basis.synthesize(retuned)
     relative = (
         np.abs(resynthesized.pressure_complex - fresh.pressure_complex)
@@ -588,21 +595,13 @@ def test_channel_basis_resynthesizes_the_combined_solve_and_retunes_for_free():
 
 
 @pytest.mark.slow
-def test_flat_target_normalises_each_channel_at_the_reference_point():
+def test_flat_target_normalises_each_channel_at_the_reference_point(crossed_basis):
     """Each channel's own contribution at the reference point becomes unity.
 
     It normalises magnitude only -- the channel keeps its acoustic phase, which
     is why the synthesized sum is not simply the sum of the channel drives.
     """
-    _require_bempp_cpu()
-
-    import hornlab_bempp_bem as package
-
-    basis = package.solve_channel_basis(
-        _two_way_sphere(),
-        _config(channels=_crossed_channels()),
-        _SOLVE_FREQUENCIES,
-    )
+    basis = crossed_basis
     on_axis = int(np.argmin(np.abs(basis.observation_angles_deg)))
     reference = basis.pressure_complex[:, :, 0, on_axis]
     corrections = flat_target_corrections(reference)

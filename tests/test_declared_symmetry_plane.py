@@ -47,17 +47,11 @@ def _check(vertices, triangles, declared):
     _check_declared_symmetry_plane(vertices, triangles, declared)
 
 
-@pytest.mark.parametrize("declared", ["xz", "yz"])
-def test_quarter_mesh_declared_as_a_half_model_is_rejected(declared):
-    with pytest.raises(MeshError, match="would not be mirrored"):
+@pytest.mark.parametrize("declared,missing", [("xz", "yz"), ("yz", "xz")])
+def test_quarter_mesh_declared_as_a_half_model_is_rejected(declared, missing):
+    message = rf"The \['{missing}'\] cut plane\(s\) would not be mirrored"
+    with pytest.raises(MeshError, match=message):
         _check(_QUARTER_VERTICES, _QUARTER_TRIANGLES, declared)
-
-
-def test_the_error_names_the_unmirrored_plane():
-    with pytest.raises(MeshError) as excinfo:
-        _check(_QUARTER_VERTICES, _QUARTER_TRIANGLES, "xz")
-
-    assert "'yz'" in str(excinfo.value)
 
 
 def test_matching_declarations_are_silent():

@@ -347,51 +347,15 @@ def test_coupled_ib_impedance_uses_lowest_driven_tag_and_zero_fallback(monkeypat
 
 
 @pytest.mark.slow
-def test_bempp_coupled_ib_solves_forward_only_and_enforces_aperture_continuity():
-    result = bempp_bem.solve_frequencies(_channel_mesh(), [1000.0], _config())
-
-    assert result.frequencies_hz.tolist() == [1000.0]
-    assert result.pressure_complex.shape == (1, 1, 7)
-    assert np.abs(result.pressure_complex[0, 0, 0]) > 0.0
-    # 180 degrees is behind the ideal baffle and must be exactly silent.
-    assert result.pressure_complex[0, 0, -1] == 0.0
-    # The 4 mm channel is acoustically shallow, so its aperture velocity is
-    # nearly uniform and the forward hemisphere must follow the analytic Airy
-    # pattern of a baffled circular piston.
-    forward_angles = result.observation_angles_deg[:4]
-    x = (
-        2.0
-        * np.pi
-        * 1000.0
-        / 343.0
-        * 0.04
-        * np.sin(np.deg2rad(forward_angles))
-    )
-    airy = np.ones_like(x)
-    airy[1:] = 2.0 * j1(x[1:]) / x[1:]
-    airy_db = 20.0 * np.log10(np.abs(airy))
-    np.testing.assert_allclose(result.spl_db[0, 0, :4], airy_db, atol=0.05)
-    diagnostics = result.solver_log[0]["native_diagnostics"]
-    assert result.solver_log[0]["requested_solver"] == "gmres"
-    assert result.solver_log[0]["effective_solver"] == "lu"
-    assert result.solver_log[0]["requested_backend"] == "numba"
-    assert result.solver_log[0]["effective_backend"] == "numba"
-    assert result.solver_log[0]["fallback_used"] is False
-    assert diagnostics["coupled_ib"] is True
-    assert diagnostics["field"] == "rayleigh_aperture_only"
-    assert diagnostics["aperture_velocity_basis"] == "DP0"
-    assert diagnostics["requested_backend"] == "numba"
-    assert diagnostics["effective_backend"] == "numba"
-    assert diagnostics["aperture_pressure_continuity_rel"] < 1.0e-10
-
-
-@pytest.mark.slow
 def test_bempp_coupled_ib_matches_baffled_piston_absolute_field():
     """Pin the coupled field to the analytic shallow-channel piston limit."""
     frequency = 1000.0
     radius = 0.04
     distance = 1.5
     result = bempp_bem.solve_frequencies(_channel_mesh(), [frequency], _config())
+    assert result.frequencies_hz.tolist() == [frequency]
+    assert result.pressure_complex.shape == (1, 1, 7)
+    assert np.abs(result.pressure_complex[0, 0, 0]) > 0.0
     medium = _config()
     k = 2.0 * np.pi * frequency / SPEED_OF_SOUND
     # With exp(-i omega t), p = -i omega rho times the Rayleigh half-space
@@ -403,14 +367,32 @@ def test_bempp_coupled_ib_matches_baffled_piston_absolute_field():
     assert abs(measured) / abs(expected) == pytest.approx(1.0, rel=0.15)
     assert abs(np.rad2deg(np.angle(measured / expected))) < 8.0
 
+    # The 4 mm channel is acoustically shallow, so its aperture velocity is
+    # nearly uniform and the forward hemisphere follows a baffled circular
+    # piston. The speed of sound is written out rather than imported.
     angles = result.observation_angles_deg[:4]
-    x = k * radius * np.sin(np.deg2rad(angles))
+    x = 2.0 * np.pi * frequency / 343.0 * radius * np.sin(np.deg2rad(angles))
     airy = np.ones_like(x)
     airy[1:] = 2.0 * j1(x[1:]) / x[1:]
     np.testing.assert_allclose(
         result.spl_db[0, 0, :4], 20.0 * np.log10(np.abs(airy)), atol=0.05
     )
+    # 180 degrees is behind the ideal baffle and must be exactly silent.
     assert result.pressure_complex[0, 0, -1] == 0.0
+
+    entry = result.solver_log[0]
+    assert entry["requested_solver"] == "gmres"
+    assert entry["effective_solver"] == "lu"
+    assert entry["requested_backend"] == "numba"
+    assert entry["effective_backend"] == "numba"
+    assert entry["fallback_used"] is False
+    diagnostics = entry["native_diagnostics"]
+    assert diagnostics["coupled_ib"] is True
+    assert diagnostics["field"] == "rayleigh_aperture_only"
+    assert diagnostics["aperture_velocity_basis"] == "DP0"
+    assert diagnostics["requested_backend"] == "numba"
+    assert diagnostics["effective_backend"] == "numba"
+    assert diagnostics["aperture_pressure_continuity_rel"] < 1.0e-10
 
 
 @pytest.mark.slow

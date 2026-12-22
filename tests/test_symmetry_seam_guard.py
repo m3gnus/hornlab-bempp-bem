@@ -123,19 +123,6 @@ def test_the_invariants_are_actually_wired_into_expansion(monkeypatch):
     assert called == []
 
 
-def test_edge_count_invariant_accepts_a_correctly_welded_expansion():
-    expanded = _expand(_QUARTER_VERTICES)
-
-    _require_seamless_expansion(
-        _QUARTER_VERTICES,
-        _QUARTER_TRIANGLES,
-        expanded.triangles_nx3,
-        "yz+xz",
-        image_count=4,
-        plane_tolerance=1.0e-6,
-    )
-
-
 def test_caller_can_loosen_the_seam_tolerance():
     """The tolerance used to be clamped to 1e-9, which callers could not raise."""
     displaced = _QUARTER_VERTICES.copy()
@@ -243,21 +230,14 @@ def test_snapping_that_would_collapse_a_triangle_is_rejected():
         expand_symmetry_mesh(degenerate, triangles, tags, "yz+xz")
 
 
-def test_a_healthy_mesh_is_never_collapsed_by_snapping():
-    displaced = _QUARTER_VERTICES.copy()
-    displaced[displaced[:, 0] == 0.0, 0] = 1.0e-9
-
-    expanded = _expand(displaced)
-
-    assert expanded.triangles_nx3.shape == (8, 3)
-
-
 def test_expansion_does_not_mutate_the_caller_s_vertices():
     """Plane snapping must not be visible to the caller."""
     displaced = _QUARTER_VERTICES.copy()
     displaced[displaced[:, 0] == 0.0, 0] = 1.0e-9
     before = displaced.copy()
 
-    _expand(displaced)
+    expanded = _expand(displaced)
 
+    # Snapping collapses nothing, and moves only the solver's own copy.
+    assert expanded.triangles_nx3.shape == (8, 3)
     assert np.array_equal(displaced, before)

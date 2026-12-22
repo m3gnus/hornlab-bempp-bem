@@ -39,13 +39,6 @@ def test_existing_symmetry_specs_keep_their_exact_image_order():
     assert _image_signs("yz+xz") == (
         (1, 1, 1), (1, -1, 1), (-1, 1, 1), (-1, -1, 1),
     )
-
-
-def test_ground_plane_reflections_match_beat():
-    """BEAT's ``rigid_ground_transform`` is signs (1, -1, 1), determinant -1."""
-    assert _image_signs("xz") == ((1, 1, 1), (1, -1, 1))
-    for signs in _image_signs("xz")[1:]:
-        assert int(np.prod(signs)) == -1
     # The z mirror is reachable only as a ground plane.
     assert _image_signs("xy") == ((1, 1, 1), (1, 1, -1))
 
