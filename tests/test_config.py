@@ -82,29 +82,17 @@ def test_observation_config_allows_no_planes_with_sphere_grid():
     assert config.planes == []
 
 
-def test_solve_config_frame_override_defaults_none():
+def test_solve_config_optional_hooks_default_to_none():
+    """Each of these switches to another solve path when it is set."""
     cfg = SolveConfig()
     assert cfg.frame_override is None
+    assert cfg.progress_callback is None
+    assert cfg.on_frequency_result is None
 
 
 def test_solve_config_air_density_default():
     cfg = SolveConfig()
     assert cfg.air_density == 1.2041
-
-
-def test_solve_config_air_density_custom():
-    cfg = SolveConfig(air_density=1.18)
-    assert cfg.air_density == 1.18
-
-
-def test_solve_config_progress_callback_defaults_none():
-    cfg = SolveConfig()
-    assert cfg.progress_callback is None
-
-
-def test_solve_config_on_frequency_result_defaults_none():
-    cfg = SolveConfig()
-    assert cfg.on_frequency_result is None
 
 
 def test_solve_config_default_backend_stays_opencl_cpu():
@@ -494,29 +482,36 @@ def test_fastest_backend_falls_back_to_numba_without_an_opencl_device(monkeypatc
     assert "PyOpenCL" in (resolution.reason or "")
 
 
-def test_solve_config_callbacks_accept_callables():
-    calls = []
-    cfg = SolveConfig(
-        progress_callback=lambda i, n, f: calls.append(("progress", i)),
-        on_frequency_result=lambda i, f, log: True,
-    )
-    cfg.progress_callback(0, 5, 1000.0)
-    assert calls == [("progress", 0)]
-    assert cfg.on_frequency_result(0, 1000.0, {}) is True
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, False),
+        ({"require_closed_mesh": True}, True),
+        # A mirror-reduced mesh is open at the plane by design.
+        ({"require_closed_mesh": True, "native_symmetry_plane": "yz"}, False),
+    ],
+)
+@pytest.mark.parametrize("entrypoint", ["solve", "solve_frequencies"])
+def test_require_closed_mesh_reaches_the_loader(monkeypatch, entrypoint, overrides, expected):
+    import hornlab_bempp_bem
 
+    class StopAfterMeshLoad(Exception):
+        pass
 
-def test_require_closed_mesh_defaults_off_and_forwards():
-    """Closed-mode callers set require_closed_mesh; it must reach load_mesh."""
-    import inspect
+    seen = []
 
-    from hornlab_bempp_bem import _resolve_mesh
-    from hornlab_bempp_bem.config import SolveConfig
-    from hornlab_bempp_bem.mesh import load_mesh
+    def spy(mesh, *, require_closed, **kwargs):
+        seen.append(require_closed)
+        raise StopAfterMeshLoad
 
-    assert SolveConfig().require_closed_mesh is False
-    # The loader accepts the flag and the resolver forwards it.
-    assert "require_closed" in inspect.signature(load_mesh).parameters
-    assert "require_closed" in inspect.signature(_resolve_mesh).parameters
+    monkeypatch.setattr(hornlab_bempp_bem, "load_mesh", spy)
+    arguments = ([1000.0],) if entrypoint == "solve_frequencies" else ()
+    with pytest.raises(StopAfterMeshLoad):
+        getattr(hornlab_bempp_bem, entrypoint)(
+            "horn.msh", *arguments, SolveConfig(**overrides)
+        )
+
+    assert seen == [expected]
 
 
 @pytest.mark.parametrize("entrypoint", ["solve", "solve_frequencies"])

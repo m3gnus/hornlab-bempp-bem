@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -22,6 +23,8 @@ from hornlab_bempp_bem import (
     load_mesh,
     solve_frequencies,
 )
+from hornlab_bempp_bem.mesh import LoadedMesh
+from hornlab_bempp_bem.result import MeshInfo
 
 
 _ASRO68_MESH_OVERRIDE = os.environ.get("HORNLAB_ASRO68_MESH")
@@ -101,7 +104,18 @@ def test_asro68_validation_artifacts_match_abec_key_angles_all_planes():
 
 
 def test_loaded_mesh_is_not_reloaded_when_mesh_scale_is_set(monkeypatch):
-    mesh = load_mesh(_require_asro68_mesh(), scale=0.001)
+    """The mesh is already scaled, so scaling it again would shrink it twice."""
+    vertices = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    mesh = LoadedMesh(
+        grid=SimpleNamespace(vertices=vertices.T, elements=np.array([[0], [1], [2]])),
+        physical_tags=np.array([2], dtype=np.int32),
+        info=MeshInfo(
+            n_vertices=3,
+            n_triangles=1,
+            physical_groups={2: "source"},
+            bounding_box_m=(vertices.min(axis=0), vertices.max(axis=0)),
+        ),
+    )
 
     def fail_load_mesh(*_args, **_kwargs):
         raise AssertionError("LoadedMesh should not be reloaded")

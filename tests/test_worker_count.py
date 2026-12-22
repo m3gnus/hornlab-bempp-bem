@@ -53,14 +53,10 @@ def test_explicit_serial_is_respected():
     assert _resolve_worker_count(1, 10_000) == 1
 
 
-def test_explicit_worker_count_is_honoured_even_when_it_will_lose():
+def test_explicit_worker_count_is_honoured_with_a_warning_when_it_will_lose(caplog):
     """The caller may know something the arithmetic does not."""
-    assert _resolve_worker_count(4, 8) == 4
-
-
-def test_explicit_worker_count_warns_when_the_sweep_is_too_short(caplog):
     with caplog.at_level(logging.WARNING, logger="hornlab_bempp_bem"):
-        _resolve_worker_count(4, 8)
+        assert _resolve_worker_count(4, 8) == 4
 
     assert "likely slower than workers=1" in caplog.text
 

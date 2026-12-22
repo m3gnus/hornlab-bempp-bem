@@ -176,6 +176,7 @@ def test_discovery_pairs_matching_getter_with_setter(monkeypatch, candidate):
     with blas.limited_blas_threads(1):
         assert lib.threads == 1
     assert lib.threads == 3
+    assert blas.blas_thread_control_available() is True
     assert lib.setter.argtypes == [ctypes.c_int]
     assert lib.setter.restype is None
     assert lib.getter.argtypes == []
@@ -186,10 +187,6 @@ def test_missing_symbols_are_a_no_op(monkeypatch):
     monkeypatch.setattr(blas, "_setters", None)
     monkeypatch.setattr(blas.ctypes, "CDLL", lambda path: SimpleNamespace())
     monkeypatch.setattr(blas.glob, "glob", lambda pattern: ["openblas.so"])
-    assert not blas.blas_thread_control_available()
+    assert blas.blas_thread_control_available() is False
     with blas.limited_blas_threads(1):
         pass
-
-
-def test_discovery_reports_what_this_install_can_do():
-    assert isinstance(blas.blas_thread_control_available(), bool)

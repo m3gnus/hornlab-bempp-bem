@@ -207,6 +207,7 @@ class TestAirDensityInNeumann:
                 velocity_sources={2: 1.0},
                 air_density=custom_rho,
             )
+            assert config.air_density == custom_rho
 
             _build_neumann_data(dp0_space, tags, omega, config, "double")
 
