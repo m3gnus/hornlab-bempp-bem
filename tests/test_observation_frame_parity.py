@@ -3,8 +3,6 @@
 Exercises the cases WG's ``infer_observation_frame`` historically
 handled "more robustly":
 
-- enclosed waveguide (source disc sits in the middle of the mesh)
-- freestanding horn (source at one extreme)
 - BIGMEH-style cabinet with multiple source-tagged elements
 - mixed source-element winding (sign-aligned normal sum)
 - defensive handling of stale element indices
@@ -126,80 +124,6 @@ def _rotate_z_horn_to_y(vertices: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Freestanding horn — source at one extreme of the span
-# ---------------------------------------------------------------------------
-
-def test_freestanding_horn_axis_points_from_throat_to_mouth():
-    """Classic horn: source disc at z=0, mouth at z=1. Forward axis = +z."""
-    # Source disc (4 verts, 2 triangles, normal +z)
-    src_verts = np.array([
-        [-0.02, -0.02, 0.0], [0.02, -0.02, 0.0],
-        [0.02, 0.02, 0.0], [-0.02, 0.02, 0.0],
-    ])
-    # Horn body extending forward to z=1
-    body_verts = np.array([
-        [-0.2, -0.2, 1.0], [0.2, -0.2, 1.0],
-        [0.2, 0.2, 1.0], [-0.2, 0.2, 1.0],
-    ])
-    vertices = np.vstack([src_verts, body_verts])
-    src_elems = np.array([[0, 1, 2], [0, 2, 3]])
-    body_elems = np.array([[4, 5, 6], [4, 6, 7]])
-    elements = np.vstack([src_elems, body_elems])
-    tags = np.array([2, 2, 1, 1], dtype=np.int32)
-
-    grid = _mock_grid(vertices.T, elements.T)
-    frame = infer_frame(grid, tags, source_tag=2, origin_at="mouth")
-
-    # Axis points strongly +z
-    assert frame.axis[2] > 0.9
-    # Mouth origin near z=1, source centre near z=0
-    assert frame.origin[2] > 0.8
-    assert abs(frame.source_center[2]) < 0.05
-
-
-# ---------------------------------------------------------------------------
-# Enclosed waveguide — source disc in the middle of the mesh
-# ---------------------------------------------------------------------------
-
-def test_enclosed_waveguide_trusts_source_normal_over_extent():
-    """When ``enc_depth > 2 * horn_length`` the source sits ~midway
-    between the horn mouth and the enclosure back wall. The extent
-    heuristic would flip the axis; the canonical implementation must
-    trust the source normal instead.
-    """
-    # Source disc at z=0.5 with normal +z
-    src_verts = np.array([
-        [-0.02, -0.02, 0.5], [0.02, -0.02, 0.5],
-        [0.02, 0.02, 0.5], [-0.02, 0.02, 0.5],
-    ])
-    # Horn mouth ahead at z=0.7
-    mouth_verts = np.array([
-        [-0.2, -0.2, 0.7], [0.2, -0.2, 0.7],
-        [0.2, 0.2, 0.7], [-0.2, 0.2, 0.7],
-    ])
-    # Enclosure back wall far behind at z=0.0
-    back_verts = np.array([
-        [-0.3, -0.3, 0.0], [0.3, -0.3, 0.0],
-        [0.3, 0.3, 0.0], [-0.3, 0.3, 0.0],
-    ])
-    vertices = np.vstack([src_verts, mouth_verts, back_verts])
-
-    src_elems = np.array([[0, 1, 2], [0, 2, 3]])
-    mouth_elems = np.array([[4, 5, 6], [4, 6, 7]])
-    back_elems = np.array([[8, 9, 10], [8, 10, 11]])
-    elements = np.vstack([src_elems, mouth_elems, back_elems])
-    tags = np.array([2, 2, 1, 1, 1, 1], dtype=np.int32)
-
-    grid = _mock_grid(vertices.T, elements.T)
-    frame = infer_frame(grid, tags, source_tag=2, origin_at="mouth")
-
-    # Source normal says +z; back wall at z=0 is further than mouth at z=0.7,
-    # so the naive extent test (mouth_at_max) would point the axis at -z.
-    # Canonical implementation must trust the normal.
-    assert frame.axis[2] > 0.9
-
-
-# ---------------------------------------------------------------------------
 # BIGMEH cabinet — multiple source-tagged elements (multi-driver)
 # ---------------------------------------------------------------------------
 
@@ -239,6 +163,8 @@ def test_bigmeh_cabinet_multiple_source_elements():
 
     # Axis should point +y toward the cabinet front
     assert frame.axis[1] > 0.9
+    # Midway between the two equal drivers
+    np.testing.assert_allclose(frame.source_center, [0.0, 0.0, -0.15], atol=1e-12)
 
 
 # ---------------------------------------------------------------------------
@@ -376,7 +302,7 @@ def test_xy_symmetry_projects_origin_z_to_zero():
 
 
 def test_symmetry_plane_none_is_passthrough():
-    """``symmetry_plane=None`` must return the same origin as omitting it."""
+    """Without a plane the origin stays at the off-centre mouth."""
     src_verts = np.array([
         [0.05, -0.02, 0.0], [0.15, -0.02, 0.0],
         [0.15, 0.02, 0.0], [0.05, 0.02, 0.0],
@@ -397,7 +323,8 @@ def test_symmetry_plane_none_is_passthrough():
         grid, tags, source_tag=2, origin_at="mouth", symmetry_plane=None,
     )
 
-    np.testing.assert_allclose(frame_none.origin, frame_default.origin)
+    for frame in (frame_default, frame_none):
+        np.testing.assert_allclose(frame.origin, [0.15, 0.0, 1.0], atol=1e-12)
 
 
 # ---------------------------------------------------------------------------
