@@ -65,12 +65,14 @@ def test_an_unknown_mode_never_reaches_bempp(fake_bempp):
     assert fake_bempp.VECTORIZATION_MODE == "auto", "must be left untouched"
 
 
-def test_operator_kwargs_defaults_to_auto_for_an_old_config(fake_bempp):
-    """`getattr(config, ...)` keeps a config without the field working."""
+def test_opencl_operators_set_the_mode_and_numba_leaves_it(fake_bempp, monkeypatch):
+    from hornlab_bempp_bem import device
     from hornlab_bempp_bem.bie import _operator_kwargs
 
-    kwargs = _operator_kwargs("numba", "single")
+    fake_bempp.VECTORIZATION_MODE = "vec16"
+    assert _operator_kwargs("numba", "single")["device_interface"] == "numba"
+    assert fake_bempp.VECTORIZATION_MODE == "vec16", "numba must not touch the OpenCL global"
 
-    assert "device_interface" in kwargs
-    # numba path must not touch the OpenCL global at all
-    assert fake_bempp.VECTORIZATION_MODE == "auto"
+    monkeypatch.setattr(device, "configure_opencl", lambda device_type="cpu": "Fake")
+    _operator_kwargs("opencl", "single", vectorization_mode="vec4")
+    assert fake_bempp.VECTORIZATION_MODE == "vec4"

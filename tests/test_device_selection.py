@@ -80,3 +80,18 @@ def test_failed_switch_preserves_previous_selection(
     assert api.BOUNDARY_OPERATOR_DEVICE_TYPE == target
     assert api.POTENTIAL_OPERATOR_DEVICE_TYPE == target
     clear.assert_called_once_with()
+
+
+def test_switching_back_reapplies_the_first_device(runtime):
+    """A name cached per device type once left Bempp on the GPU here."""
+    api, kernels, clear = runtime
+    for kind in ("cpu", "gpu", "cpu"):
+        assert device.configure_opencl(kind) == kind.upper()
+        assert api.BOUNDARY_OPERATOR_DEVICE_TYPE == kind
+        assert api.POTENTIAL_OPERATOR_DEVICE_TYPE == kind
+    assert clear.call_count == 2
+
+    initialised = kernels.default_cpu_device.call_count
+    assert device.configure_opencl("cpu") == "CPU"
+    assert kernels.default_cpu_device.call_count == initialised
+    assert clear.call_count == 2

@@ -7,6 +7,7 @@ divides every per-element-pair point count exactly.
 """
 from __future__ import annotations
 
+import functools
 import logging
 import sys
 import threading
@@ -42,38 +43,18 @@ POINT_COUNTS_BY_ORDER = {
 def test_real_quadrature_orders_pick_the_right_size(order, expected):
     counts = np.array(POINT_COUNTS_BY_ORDER[order], dtype=np.int64)
 
-    assert safe_workgroup_size(counts) == expected
+    size = safe_workgroup_size(counts)
 
-
-def test_the_default_order_gets_the_largest_size():
-    """Order 4 is this package's default and its measured accuracy floor."""
-    assert safe_workgroup_size(
-        np.array(POINT_COUNTS_BY_ORDER[4], dtype=np.int64)
-    ) == max(_CANDIDATE_SIZES)
-
-
-@pytest.mark.parametrize("order", [3, 5])
-def test_orders_where_bempp_already_drops_points_are_refused(order):
-    """Returning None keeps stock behaviour instead of changing what is lost."""
-    counts = np.array(POINT_COUNTS_BY_ORDER[order], dtype=np.int64)
-
-    assert safe_workgroup_size(counts) is None
-    # ... and stock really is dropping points there.
-    assert np.any(counts % 16 != 0)
-
-
-def test_a_chosen_size_always_divides_every_count():
-    for counts in POINT_COUNTS_BY_ORDER.values():
-        array = np.array(counts, dtype=np.int64)
-        size = safe_workgroup_size(array)
-        if size is not None:
-            assert np.all(array % size == 0)
-
-
-def test_the_size_is_never_below_bempp_s_own():
-    for counts in POINT_COUNTS_BY_ORDER.values():
-        size = safe_workgroup_size(np.array(counts, dtype=np.int64))
-        assert size is None or size >= min(_CANDIDATE_SIZES)
+    assert size == expected
+    if size is None:
+        # Stock behaviour stays: bempp-cl is already dropping points here.
+        assert np.any(counts % 16 != 0)
+    else:
+        assert np.all(counts % size == 0)
+        assert size >= min(_CANDIDATE_SIZES)
+    if order == 4:
+        # This package's default order and its measured accuracy floor.
+        assert size == max(_CANDIDATE_SIZES)
 
 
 def test_a_single_odd_count_blocks_the_whole_assembly():
@@ -144,17 +125,22 @@ def test_the_global_is_restored_after_each_assembly(fake_bempp):
 
 
 def test_the_global_is_restored_even_when_the_assembly_raises(fake_bempp):
-    module, _seen = fake_bempp
+    module, seen = fake_bempp
+    recording = module.singular_assembler
 
+    # The real signature: the wrapper refuses to tune anything else.
+    @functools.wraps(recording)
     def exploding(*args, **kwargs):
+        recording(*args, **kwargs)
         raise RuntimeError("assembly failed")
 
     module.singular_assembler = exploding
-    enable_singular_workgroup_tuning()
+    assert enable_singular_workgroup_tuning() is True
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="assembly failed"):
         _call(module, POINT_COUNTS_BY_ORDER[4])
 
+    assert seen == [64]
     assert module.WORKGROUP_SIZE_GALERKIN == 16
 
 

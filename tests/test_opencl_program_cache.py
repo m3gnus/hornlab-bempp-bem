@@ -54,29 +54,20 @@ def test_identical_arguments_build_once(fake_bempp):
     module, calls = fake_bempp
     assert enable_opencl_program_cache() is True
 
-    options = {"KERNEL_FUNCTION": "helmholtz_double_layer", "VEC_LENGTH": 8}
-    first = module.build_program("dense_regular_vec", options, "single", "cpu")
-    second = module.build_program("dense_regular_vec", options, "single", "cpu")
-
-    assert first == second
-    assert len(calls) == 1, "the second identical build must be served from cache"
-
-
-def test_frequency_sweep_reuses_one_program(fake_bempp):
-    """A sweep varies only the runtime wavenumber, never the build key."""
-    module, calls = fake_bempp
-    enable_opencl_program_cache()
-
-    for _frequency in (500.0, 750.0, 1000.0, 1500.0, 2000.0):
-        module.build_program(
-            "dense_regular_vec",
-            {"KERNEL_FUNCTION": "helmholtz_single_layer", "VEC_LENGTH": 8},
-            "single",
-            "cpu",
-        )
-
-    assert len(calls) == 1
-    assert opencl_program_cache_size() == 1
+    for built, kernel in enumerate(("helmholtz_double_layer", "helmholtz_single_layer"), 1):
+        # A sweep passes a fresh but equal option dictionary at every frequency.
+        programs = {
+            module.build_program(
+                "dense_regular_vec",
+                {"KERNEL_FUNCTION": kernel, "VEC_LENGTH": 8},
+                "single",
+                "cpu",
+            )
+            for _ in range(5)
+        }
+        assert len(programs) == 1
+        assert len(calls) == built, "an identical build must be served from cache"
+        assert opencl_program_cache_size() == built
 
 
 @pytest.mark.parametrize(
@@ -109,11 +100,18 @@ def test_every_build_input_separates_cache_entries(fake_bempp, changed):
     assert len(calls) == 2, f"changing {sorted(changed)} must not hit the cache"
 
 
-def test_flag_option_is_distinct_from_the_string_none():
+def test_flag_option_is_distinct_from_the_string_none(fake_bempp):
     """``{"X": None}`` compiles to a bare ``-D X``; ``"None"`` does not."""
+    module, calls = fake_bempp
     flag = _build_key("f", {"X": None}, "single", "cpu")
-    text = _build_key("f", {"X": "None"}, "single", "cpu")
-    assert flag != text
+    # Equal keys for equal input, so only the option can separate the next two.
+    assert _build_key("f", {"X": None}, "single", "cpu") == flag
+    assert _build_key("f", {"X": "None"}, "single", "cpu") != flag
+
+    enable_opencl_program_cache()
+    module.build_program("f", {"X": None}, "single", "cpu")
+    module.build_program("f", {"X": "None"}, "single", "cpu")
+    assert len(calls) == 2
 
 
 def test_an_explicit_disable_survives_a_non_forcing_enable(fake_bempp):
