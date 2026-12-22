@@ -1,7 +1,11 @@
 """Wavelength-adaptive regular quadrature selection (BEAT CPU port)."""
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
 import numpy as np
 import pytest
 
+from hornlab_bempp_bem._constants import SPEED_OF_SOUND
 from hornlab_bempp_bem.bie import (
     _p90_element_length,
     _select_regular_quadrature,
@@ -92,13 +96,59 @@ class TestSelectRegularQuadrature:
         assert slp == 4
         assert hyp == 3
 
-    def test_singular_quadrature_untouched(self):
-        config = _config(
-            adaptive_quadrature=True,
-            adaptive_quadrature_low_order=1,
-        )
-        _select_regular_quadrature(config, 100.0, 0.01)
-        assert config.slp_dlp_singular_quadrature == 4
+def test_singular_order_reaches_the_operators_unreduced(monkeypatch):
+    """Lowering the regular order must not lower the near-singular one with it."""
+    import hornlab_bempp_bem.bie as bie
+
+    calls = []
+
+    def operator_kwargs(backend, precision, device, regular, singular=None, **kwargs):
+        calls.append((regular, singular))
+        return {}
+
+    monkeypatch.setattr(
+        bie,
+        "resolve_assembly_backend",
+        lambda *args, **kwargs: SimpleNamespace(
+            requested_backend="numba",
+            effective_backend="numba",
+            fallback_used=False,
+            reason=None,
+        ),
+    )
+    monkeypatch.setattr(bie, "_operator_kwargs", operator_kwargs)
+    # Make k*h exactly 1, inside the window that selects the low order.
+    monkeypatch.setattr(
+        bie,
+        "_p90_element_length",
+        lambda grid: SPEED_OF_SOUND / (2.0 * np.pi * 1000.0),
+    )
+    monkeypatch.setattr(bie, "_build_neumann_data", lambda *a, **k: MagicMock())
+    monkeypatch.setattr(
+        bie, "_assemble_and_solve", lambda *a, **k: (MagicMock(), None, True, {})
+    )
+    monkeypatch.setattr(bie, "_compute_impedance", lambda *a, **k: 1.0 + 0.0j)
+    grid = MagicMock()
+    grid.number_of_elements = 2
+    config = _config(
+        adaptive_quadrature=True,
+        adaptive_quadrature_low_order=1,
+        restrict_neumann_space=False,
+    )
+    bie.solve_single_frequency(
+        grid,
+        np.array([1, 2], dtype=np.int32),
+        1000.0,
+        config,
+        p1_space=MagicMock(),
+        dp0_space=MagicMock(),
+        closed_mesh_validated=True,
+    )
+
+    # Single and double layer first, then the hypersingular pair.
+    assert calls == [(1, 4), (1, None)]
+    assert config.slp_dlp_quadrature == 4
+    assert config.slp_dlp_singular_quadrature == 4
 
 
 class TestP90ElementLength:

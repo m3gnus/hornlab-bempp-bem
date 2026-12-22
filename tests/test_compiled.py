@@ -263,10 +263,18 @@ def test_unsupported_or_malformed_physics_refused_before_mesh_io(monkeypatch, ch
 
 
 @pytest.mark.parametrize(
-    "defect",
-    ["missing-tag", "open", "inward", "non-manifold", "zero-area", "infinite-baffle"],
+    "defect,reason",
+    [
+        ("missing-tag", "tags must match all declared boundaries"),
+        ("open", "closed consistently oriented manifold"),
+        ("inward", "outward winding"),
+        ("non-manifold", "closed consistently oriented manifold"),
+        ("repeated-vertex", "vertex indices|degenerate"),
+        ("zero-area", "degenerate triangles"),
+        ("infinite-baffle", "infinite-baffle mesh semantics"),
+    ],
 )
-def test_bad_mesh_never_reaches_native_solve(monkeypatch, defect):
+def test_bad_mesh_never_reaches_native_solve(monkeypatch, defect, reason):
     w = request()
     d = w["compiled_system"]["meshes"][0]["mesh_data"]
     faces = adapter._packed_array(d["cells"][0]["connectivity"])
@@ -275,15 +283,25 @@ def test_bad_mesh_never_reaches_native_solve(monkeypatch, defect):
         tags[0] = 99
         d["physical_names"]["99"] = [99, 2]
     elif defect == "open":
-        faces = faces[:3]
-        tags = tags[:3]
+        # Split the last face around its centroid and leave one piece out, so
+        # that every declared tag is still present and only the hole is wrong.
+        points = adapter._packed_array(d["points"])
+        points = np.vstack([points, points[faces[3]].mean(axis=0)])
+        d["points"] = packed(points, "<f8")
+        faces = np.vstack([faces[:3], [[1, 2, 4], [2, 3, 4]]])
+        tags = np.append(tags, 14)
     elif defect == "inward":
         faces = faces[:, [0, 2, 1]]
     elif defect == "non-manifold":
         faces = np.vstack([faces, faces[0]])
         tags = np.append(tags, tags[0])
-    elif defect == "zero-area":
+    elif defect == "repeated-vertex":
         faces[0] = [0, 0, 1]
+    elif defect == "zero-area":
+        # Three different vertices on one line.
+        points = adapter._packed_array(d["points"])
+        points[2] = [0.5, 0.0, 0.0]
+        d["points"] = packed(points, "<f8")
     else:
         d["physical_names"]["mouth_aperture"] = d["physical_names"].pop("11")
     d["cells"][0]["connectivity"] = packed(faces, "<i8")
@@ -291,7 +309,7 @@ def test_bad_mesh_never_reaches_native_solve(monkeypatch, defect):
     monkeypatch.setattr(
         api, "solve_frequencies", lambda *args: pytest.fail("bad mesh submitted")
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=reason):
         api.solve_compiled(w)
 
 
@@ -336,8 +354,12 @@ def test_cancel_before_mesh_and_between_frequencies(monkeypatch, tmp_path):
     monkeypatch.setattr(
         api, "solve_frequencies", lambda *a: pytest.fail("cancelled solve submitted")
     )
-    with pytest.raises(InterruptedError):
-        api.solve_compiled(w)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            adapter, "_mesh_file", lambda *a: pytest.fail("cancelled solve read a mesh")
+        )
+        with pytest.raises(InterruptedError):
+            api.solve_compiled(w)
     marker.unlink()
 
     def solve(path, freqs, cfg):
@@ -394,6 +416,15 @@ def test_capabilities_and_backend_precision_guards():
         w = request()
         w["compiled_system"]["regions"][0]["sound_speed_m_per_s"] = 340
         with pytest.raises(ValueError, match="343"):
+            adapter._plan(w)
+        w = request()
+        w["solver_options"].pop("precision", None)
+        assert adapter._plan(w)["kwargs"]["precision"] == "double"
+        for precision, native in (("float64", "double"), ("float32", "single")):
+            w["solver_options"]["precision"] = precision
+            assert adapter._plan(w)["kwargs"]["precision"] == native
+        w["solver_options"]["precision"] = "float16"
+        with pytest.raises(ValueError, match="unsupported precision float16"):
             adapter._plan(w)
 
 

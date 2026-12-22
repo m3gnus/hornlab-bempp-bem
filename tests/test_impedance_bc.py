@@ -21,6 +21,8 @@ numba assembler when there is no OpenCL CPU device (macOS).
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -171,8 +173,8 @@ def test_light_damping_stays_finite_near_eigenvalue():
 
     # Neither solve should blow up to "1000 dB" territory (i.e. > 1e30 Pa).
     # The rigid sphere problem at f=172 Hz is well-conditioned enough that
-    # this is a soft sanity check, but it would catch a true Robin-path
-    # numerical break (NaN propagation, sign flip, etc.).
+    # this is a soft sanity check for a numerical break. It says nothing about
+    # the sign of the damping: the assembled equation is checked below.
     max_pa = max(np.max(np.abs(p_rigid)), np.max(np.abs(p_damped)))
     assert max_pa < 1e10, f"Pressure blew up: max |p| = {max_pa:.3e} Pa"
 
@@ -185,6 +187,95 @@ def test_light_damping_stays_finite_near_eigenvalue():
         "Damped solve identical to rigid — impedance branch may not be "
         "actually applying the Robin BC"
     )
+
+
+# ---------------------------------------------------------------------------
+# The assembled equation, with the sign of the damping term
+# ---------------------------------------------------------------------------
+
+class _MatrixOperator:
+    """A bempp-like boundary operator whose weak form is a given matrix."""
+
+    def __init__(self, matrix):
+        self.matrix = np.asarray(matrix)
+
+    def __rmul__(self, factor):
+        return _MatrixOperator(factor * self.matrix)
+
+    def __sub__(self, other):
+        return _MatrixOperator(self.matrix - other.matrix)
+
+    def weak_form(self):
+        return self
+
+
+def test_damped_solution_satisfies_the_robin_equation(monkeypatch):
+    """The pressure must solve ``(K - I/2 - ik V diag(beta) M) p = V g``.
+
+    Small prescribed matrices replace the operators, so the residual is worked
+    out here without the solver's own system matrix. The opposite sign of the
+    damping term, which makes an absorbing wall emit, leaves a large residual.
+    """
+    api = pytest.importorskip("bempp_cl.api")
+
+    from hornlab_bempp_bem.bie import _assemble_and_solve_impedance
+    from hornlab_bempp_bem.config import SolveConfig
+
+    rng = np.random.default_rng(7)
+    double_layer = 0.2 * (rng.normal(size=(4, 4)) + 1j * rng.normal(size=(4, 4)))
+    mass = np.diag([2.0, 2.4, 1.8, 2.2])
+    single_layer = 0.3 * (rng.normal(size=(4, 4)) + 1j * rng.normal(size=(4, 4)))
+    faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+    tags = np.array([2, 1, 5, 1], dtype=np.int32)
+    beta = np.array([0.0, 0.4 - 0.2j, 0.1 + 0.3j, 0.4 - 0.2j])
+
+    boundary = api.operators.boundary
+    monkeypatch.setattr(
+        boundary.sparse, "identity", lambda *a, **k: _MatrixOperator(mass)
+    )
+    monkeypatch.setattr(
+        boundary.helmholtz, "double_layer", lambda *a, **k: _MatrixOperator(double_layer)
+    )
+    monkeypatch.setattr(
+        boundary.helmholtz, "single_layer", lambda *a, **k: _MatrixOperator(single_layer)
+    )
+    monkeypatch.setattr(api, "as_matrix", lambda operator: operator.matrix)
+    monkeypatch.setattr(
+        api,
+        "GridFunction",
+        lambda space, coefficients: SimpleNamespace(coefficients=coefficients),
+    )
+    omega, k = 700.0, 2.0
+    config = SolveConfig(
+        velocity_sources={2: 0.5},
+        velocity_mode="velocity",
+        impedance_sources={1: 0.4 - 0.2j, 5: 0.1 + 0.3j},
+        precision="double",
+    )
+
+    pressure = _assemble_and_solve_impedance(
+        None,
+        SimpleNamespace(
+            global_dof_count=4, local2global=faces, local_multipliers=np.ones((4, 3))
+        ),
+        SimpleNamespace(global_dof_count=4),
+        tags,
+        k,
+        omega,
+        config,
+        {},
+    )[0].coefficients
+
+    to_faces = np.zeros((4, 4))
+    for face, vertices in enumerate(faces):
+        to_faces[face, vertices] = 1.0 / 3.0
+    driver = np.array([1j * config.air_density * omega * 0.5, 0.0, 0.0, 0.0])
+    rhs = single_layer @ driver
+    rigid = (double_layer - 0.5 * mass) @ pressure
+    damping = 1j * k * single_layer @ (beta * (to_faces @ pressure))
+    np.testing.assert_allclose(rigid - damping, rhs, rtol=1e-12)
+    # The wrong sign would be obvious with these inputs.
+    assert np.linalg.norm(rigid + damping - rhs) > 0.1 * np.linalg.norm(rhs)
 
 
 # ---------------------------------------------------------------------------
