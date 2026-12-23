@@ -45,7 +45,9 @@ def _assemble(space, k):
 
 @pytest.fixture
 def sphere_space():
-    grid = bempp_api.shapes.sphere(h=0.7)
+    # Built in memory: ``shapes.sphere`` goes through a gmsh file, and meshio
+    # cannot read the one gmsh 5 writes.
+    grid = bempp_api.shapes.regular_sphere(2)
     return bempp_api.function_space(grid, "P", 1)
 
 

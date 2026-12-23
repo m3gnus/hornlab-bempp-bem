@@ -45,8 +45,6 @@ jobs:
           python-version: "3.13"
           cache: pip
 
-      # Two unrelated Linux-only needs, one apt transaction:
-      #
       # pocl is the only OpenCL runtime a hosted runner can get. No GitHub
       # image registers an ICD, so without it every OpenCL test -- the program
       # cache, the singular-workgroup tuning, the Robin double-precision
@@ -56,30 +54,14 @@ jobs:
       # skipped, against 384 / 14 without it. macOS and Windows have no
       # equivalent CPU OpenCL runtime, so those legs exercise the Numba path
       # and the OpenCL fallback logic instead, which is also worth having.
-      #
-      # libglu1-mesa is for the gmsh wheel installed below: gmsh links against
-      # the system GL/GLU stack and the Ubuntu image does not carry libGLU, so
-      # loading it fails without this. Same fix as hornlab-waveguide-mesher.
       - name: Install the Linux-only system packages
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pocl-opencl-icd libglu1-mesa
+        run: sudo apt-get update && sudo apt-get install -y pocl-opencl-icd
 
       - name: Install
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]" "numba==${{ matrix.numba }}"
-
-      # bempp-cl's shape helpers shell out to a gmsh *binary*, and
-      # tests/test_opencl_program_cache_integration.py builds its sphere with
-      # bempp_cl.api.shapes.sphere(). That suite skips on a device probe when
-      # there is no OpenCL device, which hides the missing binary completely --
-      # installing pocl above is what surfaces it, as four collection errors
-      # reading "Gmsh is not found. Cannot generate mesh". It is installed on
-      # every OS rather than only Linux so that a runner image which turns out
-      # to expose an OpenCL device runs those tests instead of erroring on
-      # them. The package itself never imports gmsh; this is test-only.
-      - name: Install the gmsh binary bempp-cl's shape helpers shell out to
-        run: python -m pip install gmsh
 
       - name: Tests
         env:
