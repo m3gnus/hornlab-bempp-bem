@@ -340,11 +340,11 @@ def _build_robin_contribution(
     p1_to_dp0,
     k: complex,
 ) -> NDArray:
-    """Build ``i*k*V*diag(beta)*M`` without densifying sparse ``M``."""
+    """Build ``-i*k*V*diag(beta)*M`` without densifying sparse ``M``."""
     import scipy.sparse as sp
 
     weighted_projection = sp.diags(beta_vec) @ p1_to_dp0
-    return (1j * k) * (single_layer_matrix @ weighted_projection)
+    return (-1j * k) * (single_layer_matrix @ weighted_projection)
 
 
 def _build_neumann_coefficients(
@@ -408,16 +408,18 @@ def _assemble_and_solve_impedance(
 ):
     """Direct (non-iterative) solve for the BIE with Robin BCs.
 
-    Substitutes ∂p/∂n = i·k·β·p on the impedance tags directly into the
-    BIE, producing a single linear system
+    Substitutes ∂p/∂n = −i·k·β·p on the impedance tags directly into the
+    BIE (e^{−iωt}, n out of the body into the air, β = ρc/Zs with
+    Zs = p / velocity INTO the wall, so Re β > 0 absorbs), producing a
+    single linear system
 
-        [(K − ½I) − i·k · V · diag(β) · M_proj] p = V · g_drv
+        [(K − ½I) + i·k · V · diag(β) · M_proj] p = V · g_drv
 
     where M_proj is the P1→DP0 vertex-averaging projection and g_drv is the
     Neumann data with driver/aperture sources only (zero on impedance tags).
     This avoids the Picard fixed point, which diverges near interior
     Dirichlet eigenvalues of the enclosed cavities (chamber/port modes).
-    The −i·k·V·M_β term also acts as a complex shift that pushes those
+    The i·k·V·M_β term also acts as a complex shift that pushes those
     fictitious eigenvalues off the real axis, making the system more
     robust than the rigid solve.
     """
@@ -499,9 +501,9 @@ def _assemble_and_solve_impedance(
 
     # Build a Neumann GridFunction for downstream far-field evaluation:
     # the TRUE Neumann data including the Robin contribution.
-    # n_total = g_drv + i·k·β·p_dp0
+    # n_total = g_drv − i·k·β·p_dp0
     p_dp0 = M_proj @ p_coeffs                          # (n_dp0,)
-    g_robin = (1j * k) * beta_vec * p_dp0              # (n_dp0,)
+    g_robin = (-1j * k) * beta_vec * p_dp0             # (n_dp0,)
     # Robin config is promoted to double before reaching this function, so the
     # assembled operators, direct system, pressure, and true Neumann trace all
     # share one honest precision contract.

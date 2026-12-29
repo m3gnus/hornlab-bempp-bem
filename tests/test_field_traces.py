@@ -248,7 +248,7 @@ def test_robin_total_neumann_passes_but_driver_only_fails_parity():
             grid=mesh.grid,
         )
         expected_total = driver + (
-            (1j * k)
+            (-1j * k)
             * beta
             * (projection @ result.surface_pressure_complex[index])
         )

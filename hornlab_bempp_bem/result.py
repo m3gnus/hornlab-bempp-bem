@@ -28,7 +28,7 @@ class SolveResult:
     ``surface_pressure_complex`` is the optional P1 pressure trace with shape
     ``(F, n_p1_dofs)``. ``surface_neumann_complex`` is the optional *total*
     DP0 outward-normal derivative ``dp/dn`` with shape ``(F, n_dp0_dofs)``;
-    its Robin faces include ``q_driver + i*k*beta*p_dp0`` using the same
+    its Robin faces include ``q_driver - i*k*beta*p_dp0`` using the same
     P1-to-DP0 projection as the assembled system.
     """
 
@@ -65,7 +65,7 @@ class SolveResult:
 
     # Optional total outward-normal derivative q = dp/dn on DP0, shape
     # (F, n_dp0_dofs), in Bempp space DOF order and the e^{-i omega t}
-    # convention. Robin faces include q_driver + i*k*beta*p_dp0.
+    # convention. Robin faces include q_driver - i*k*beta*p_dp0.
     surface_neumann_complex: NDArray[np.complex128] | None = None
 
     # Optional frame-relative spherical pressure field. Pressure is (F, M),

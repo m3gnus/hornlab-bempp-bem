@@ -478,7 +478,7 @@ class TestRobinContribution:
         projection = sp.csr_matrix(projection_dense)
         k = 2.5 + 0.1j
         expected = (
-            (1j * k)
+            (-1j * k)
             * single_layer
             @ np.diag(beta)
             @ projection_dense

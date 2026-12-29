@@ -210,7 +210,7 @@ class _MatrixOperator:
 
 
 def test_damped_solution_satisfies_the_robin_equation(monkeypatch):
-    """The pressure must solve ``(K - I/2 - ik V diag(beta) M) p = V g``.
+    """The pressure must solve ``(K - I/2 + ik V diag(beta) M) p = V g``.
 
     Small prescribed matrices replace the operators, so the residual is worked
     out here without the solver's own system matrix. The opposite sign of the
@@ -272,10 +272,73 @@ def test_damped_solution_satisfies_the_robin_equation(monkeypatch):
     driver = np.array([1j * config.air_density * omega * 0.5, 0.0, 0.0, 0.0])
     rhs = single_layer @ driver
     rigid = (double_layer - 0.5 * mass) @ pressure
-    damping = 1j * k * single_layer @ (beta * (to_faces @ pressure))
+    damping = -1j * k * single_layer @ (beta * (to_faces @ pressure))
     np.testing.assert_allclose(rigid - damping, rhs, rtol=1e-12)
     # The wrong sign would be obvious with these inputs.
     assert np.linalg.norm(rigid + damping - rhs) > 0.1 * np.linalg.norm(rhs)
+
+
+# ---------------------------------------------------------------------------
+# The sign against physics, not against the solver's own equation
+# ---------------------------------------------------------------------------
+
+@pytest.mark.slow
+@pytest.mark.parametrize("beta", [1.0 + 0.0j, 0.4 - 0.3j])
+def test_lossy_sphere_takes_power_out_of_the_field(beta):
+    """A lossy sphere with a driven patch must take power out of the field.
+
+    Drive power (on the patch) has to exceed the power crossing a large sphere,
+    by Re(beta)|p|^2/(2 rho c) integrated over the wall. With the reversed
+    condition the wall emits and the radiated power is the larger one.
+    """
+    backend = _require_bempp_cpu()
+    import bempp_cl.api as bempp_api
+
+    from hornlab_bempp_bem._constants import SPEED_OF_SOUND
+    from hornlab_bempp_bem.bie import solve_single_frequency
+    from hornlab_bempp_bem.config import BIEFormulation, LinearSolver, SolveConfig
+
+    grid, tags = _build_small_closed_mesh()
+    config = SolveConfig(
+        velocity_sources={2: 1.0},
+        velocity_mode="velocity",
+        impedance_sources={1: beta},
+        solver=LinearSolver.LU,
+        formulation=BIEFormulation.STANDARD,
+        precision="double",
+        assembly_backend=backend,
+    )
+    frequency, rho = 100.0, config.air_density
+    omega = 2.0 * np.pi * frequency
+    solved = solve_single_frequency(grid, tags, frequency, config)
+    corners = np.asarray(solved.pressure_on_surface.coefficients)[np.asarray(grid.elements)]
+    pressure = corners.mean(axis=0)
+    velocity = np.asarray(solved.neumann_data.coefficients) / (1j * omega * rho)
+    areas = np.asarray(grid.volumes)
+    flux = 0.5 * np.real(pressure * np.conj(velocity)) * areas
+    wall = tags == 1
+    loss = 0.5 * beta.real * np.abs(pressure) ** 2 * areas / (rho * SPEED_OF_SOUND)
+
+    # Far-field power by Gauss-Legendre x uniform-phi quadrature on r = 20 m.
+    z, weight = np.polynomial.legendre.leggauss(12)
+    phi = 2.0 * np.pi * np.arange(24) / 24
+    zz, pp = np.meshgrid(z, phi, indexing="ij")
+    ring = np.sqrt(1.0 - zz**2)
+    points = 20.0 * np.vstack([(ring * np.cos(pp)).ravel(), (ring * np.sin(pp)).ravel(), zz.ravel()])
+    potential = bempp_api.operators.potential.helmholtz
+    k = omega / SPEED_OF_SOUND
+    p_field = (
+        potential.double_layer(solved.pressure_on_surface.space, points, k, device_interface=backend)
+        * solved.pressure_on_surface
+        - potential.single_layer(solved.neumann_data.space, points, k, device_interface=backend)
+        * solved.neumann_data
+    ).ravel()
+    weights = np.repeat(weight, 24) * 2.0 * np.pi / 24 * 20.0**2
+    radiated = np.sum(np.abs(p_field) ** 2 * weights) / (2.0 * rho * SPEED_OF_SOUND)
+
+    assert -flux[wall].sum() == pytest.approx(loss[wall].sum(), rel=1e-6)
+    assert radiated < 0.97 * flux[~wall].sum()
+    assert radiated + loss[wall].sum() == pytest.approx(flux[~wall].sum(), rel=0.03)
 
 
 # ---------------------------------------------------------------------------

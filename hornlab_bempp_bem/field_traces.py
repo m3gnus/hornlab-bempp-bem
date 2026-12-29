@@ -119,7 +119,7 @@ def evaluate_exterior_from_traces(
         Complex P1 pressure with shape ``(n_p1_dofs,)``.
     neumann_dp0:
         Complex *total* DP0 trace ``dp/dn`` with shape ``(n_dp0_dofs,)``.
-        Robin faces must include ``q_driver + i*k*beta*p_dp0``.
+        Robin faces must include ``q_driver - i*k*beta*p_dp0``.
     points_xyz:
         Exterior coordinates in metres with shape ``(N, 3)``.
     symmetry_plane:

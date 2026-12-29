@@ -256,7 +256,7 @@ class SolveConfig:
     # Maps physical tag -> normalized surface admittance β = ρc / Z_s
     # (dimensionless). β = 0 is rigid wall, β = 1 is air-matched absorber.
     # Light damping (the "clean up unrealistic dips" trick): β ~ 0.02-0.1.
-    # When non-empty, the solver substitutes ∂p/∂n = i·k·β·p directly into
+    # When non-empty, the solver substitutes ∂p/∂n = −i·k·β·p directly into
     # the BIE and solves once (no iteration); see _assemble_and_solve_impedance.
     impedance_sources: dict[int, complex] = field(default_factory=dict)
 

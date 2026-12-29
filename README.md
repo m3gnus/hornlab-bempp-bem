@@ -456,7 +456,9 @@ config = SolveConfig(
 ```
 
 The value is `beta = rho*c / Z_s`. `beta = 0` is rigid, and `beta = 1` is an
-air-matched absorber. When non-empty, the solver substitutes the Robin
+air-matched absorber. With the `e^{-i omega t}` convention and outward mesh
+normals the wall condition is `dp/dn = -i*k*beta*p`, so `Re(beta) > 0` absorbs;
+conjugate a `Z_s` published for `e^{+j omega t}` first. When non-empty, the solver substitutes the Robin
 condition directly into the linear system and solves once. This direct path is
 always double precision for numerical robustness, even when the requested
 `precision` is `"single"`; each solver-log entry records both values. An AUTO
