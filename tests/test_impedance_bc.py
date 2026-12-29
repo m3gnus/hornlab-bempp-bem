@@ -292,11 +292,11 @@ def test_lossy_sphere_takes_power_out_of_the_field(beta):
     condition the wall emits and the radiated power is the larger one.
     """
     backend = _require_bempp_cpu()
-    import bempp_cl.api as bempp_api
 
     from hornlab_bempp_bem._constants import SPEED_OF_SOUND
     from hornlab_bempp_bem.bie import solve_single_frequency
     from hornlab_bempp_bem.config import BIEFormulation, LinearSolver, SolveConfig
+    from hornlab_bempp_bem.field_traces import evaluate_exterior_from_traces
 
     grid, tags = _build_small_closed_mesh()
     config = SolveConfig(
@@ -325,20 +325,26 @@ def test_lossy_sphere_takes_power_out_of_the_field(beta):
     zz, pp = np.meshgrid(z, phi, indexing="ij")
     ring = np.sqrt(1.0 - zz**2)
     points = 20.0 * np.vstack([(ring * np.cos(pp)).ravel(), (ring * np.sin(pp)).ravel(), zz.ravel()])
-    potential = bempp_api.operators.potential.helmholtz
-    k = omega / SPEED_OF_SOUND
-    p_field = (
-        potential.double_layer(solved.pressure_on_surface.space, points, k, device_interface=backend)
-        * solved.pressure_on_surface
-        - potential.single_layer(solved.neumann_data.space, points, k, device_interface=backend)
-        * solved.neumann_data
-    ).ravel()
+    p_field = evaluate_exterior_from_traces(
+        grid, frequency, omega / SPEED_OF_SOUND,
+        solved.pressure_on_surface.coefficients, solved.neumann_data.coefficients,
+        points.T, assembly_backend=backend,
+    )
     weights = np.repeat(weight, 24) * 2.0 * np.pi / 24 * 20.0**2
     radiated = np.sum(np.abs(p_field) ** 2 * weights) / (2.0 * rho * SPEED_OF_SOUND)
 
     assert -flux[wall].sum() == pytest.approx(loss[wall].sum(), rel=1e-6)
     assert radiated < 0.97 * flux[~wall].sum()
     assert radiated + loss[wall].sum() == pytest.approx(flux[~wall].sum(), rel=0.03)
+
+
+@pytest.mark.parametrize("beta", [-1.0 + 0.0j, -0.01 + 0.5j, float("nan"), "soft"])
+def test_wall_that_would_emit_or_is_not_a_number_is_refused(beta):
+    """A negated beta was the workaround for the old sign; it must not pass."""
+    from hornlab_bempp_bem.config import SolveConfig
+
+    with pytest.raises(ValueError, match="impedance_sources"):
+        SolveConfig(impedance_sources={1: beta})
 
 
 # ---------------------------------------------------------------------------

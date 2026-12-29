@@ -458,7 +458,14 @@ config = SolveConfig(
 The value is `beta = rho*c / Z_s`. `beta = 0` is rigid, and `beta = 1` is an
 air-matched absorber. With the `e^{-i omega t}` convention and outward mesh
 normals the wall condition is `dp/dn = -i*k*beta*p`, so `Re(beta) > 0` absorbs;
-conjugate a `Z_s` published for `e^{+j omega t}` first. When non-empty, the solver substitutes the Robin
+conjugate a `Z_s` published for `e^{+j omega t}` first. A negative `Re(beta)`
+is refused.
+
+Versions 0.2.0 and earlier applied the opposite sign, so these walls added sound:
+**results with any nonzero beta change**. If you negated beta to make a wall
+absorb, remove the negation but keep the conjugate.
+
+When non-empty, the solver substitutes the Robin
 condition directly into the linear system and solves once. This direct path is
 always double precision for numerical robustness, even when the requested
 `precision` is `"single"`; each solver-log entry records both values. An AUTO

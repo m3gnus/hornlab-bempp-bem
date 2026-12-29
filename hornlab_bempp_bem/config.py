@@ -59,6 +59,28 @@ def _impedance_source_tag(sources: Mapping[int, object]) -> int:
     )
 
 
+def _require_passive_admittances(sources: Mapping[int, complex]) -> None:
+    """Refuse a wall admittance that is not finite or would emit sound.
+
+    Before the Robin sign was corrected, a negated beta was the only way to
+    make a wall absorb. The same input now emits, so it must not pass silently.
+    """
+    for tag, beta in sources.items():
+        try:
+            value = complex(beta)
+        except (TypeError, ValueError, OverflowError):
+            value = complex("nan")
+        if not (isfinite(value.real) and isfinite(value.imag)):
+            raise ValueError(
+                f"impedance_sources[{tag}] must be a finite complex number"
+            )
+        if value.real < 0.0:
+            raise ValueError(
+                f"impedance_sources[{tag}] admittance must be passive "
+                "(Re(beta) >= 0)"
+            )
+
+
 def _is_integral_value(value: object) -> bool:
     """Return whether ``value`` represents an integer, excluding booleans."""
     if isinstance(value, bool):
@@ -445,6 +467,7 @@ class SolveConfig:
         self.adaptive_quadrature_low_order = int(
             self.adaptive_quadrature_low_order
         )
+        _require_passive_admittances(self.impedance_sources)
         if self.precision not in {"single", "double"}:
             raise ValueError("precision must be 'single' or 'double'")
         if self.assembly_backend not in {"opencl", "numba", "auto"}:

@@ -21,6 +21,7 @@ from .config import (
     SourceMotion,
     VelocityMode,
     _impedance_source_tag,
+    _require_passive_admittances,
     reject_unsupported_native_symmetry,
     uses_image_assembly,
 )
@@ -730,7 +731,7 @@ def solve_single_frequency(
 
     When ``config.impedance_sources`` is non-empty, dispatches to
     ``_assemble_and_solve_impedance``, which folds the Robin BC
-    ∂p/∂n = i·k·β·p directly into the BIE for a single LU solve.
+    ∂p/∂n = −i·k·β·p directly into the BIE for a single LU solve.
     """
     reject_unsupported_native_symmetry(config)
     if config.channels:
@@ -819,6 +820,8 @@ def solve_single_frequency(
     # Impedance / Robin BC: filter to tags actually present in the mesh.
     active_impedance: dict[int, complex] = {}
     if config.impedance_sources:
+        # Again here: the mapping can be changed after the config is built.
+        _require_passive_admittances(config.impedance_sources)
         for tag, beta in config.impedance_sources.items():
             mask = physical_tags == tag
             if not np.any(mask):
